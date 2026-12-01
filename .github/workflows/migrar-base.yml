@@ -29,10 +29,11 @@ jobs:
     env:
       ORIGEN: ${{ secrets.MIGRACION_ORIGEN_URL }}
       DESTINO: ${{ secrets.MIGRACION_DESTINO_URL }}
+      CONFIRMAR: ${{ inputs.confirmar }}
     steps:
       - name: Revisar confirmación y secretos
         run: |
-          [ "${{ inputs.confirmar }}" = "MIGRAR" ] || { echo "::error::Escribe MIGRAR para confirmar."; exit 1; }
+          [ "$CONFIRMAR" = "MIGRAR" ] || { echo "::error::Escribe MIGRAR para confirmar."; exit 1; }
           [ -n "$ORIGEN" ] || { echo "::error::Falta el secreto MIGRACION_ORIGEN_URL."; exit 1; }
           [ -n "$DESTINO" ] || { echo "::error::Falta el secreto MIGRACION_DESTINO_URL."; exit 1; }
 
