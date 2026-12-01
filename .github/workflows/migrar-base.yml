@@ -46,7 +46,10 @@ jobs:
           [ "$V_DESTINO" -ge "$V_ORIGEN" ] || { echo "::error::El destino ($V_DESTINO) es más viejo que el origen ($V_ORIGEN). Crea el proyecto de Neon con PostgreSQL $V_ORIGEN o superior."; exit 1; }
           TABLAS=$(psql_en "$DESTINO" "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'")
           [ "$TABLAS" = "0" ] || { echo "::error::El destino ya tiene $TABLAS tablas. Usa una base vacía."; exit 1; }
+          # pg_dump con la versión del origen; pg_restore y los conteos del destino con la del destino
+          # (pg_restore no se conecta a un servidor más nuevo que él, y sí lee respaldos más viejos).
           echo "CLIENTE=postgres:$V_ORIGEN" >> "$GITHUB_ENV"
+          echo "CLIENTE_DESTINO=postgres:$V_DESTINO" >> "$GITHUB_ENV"
 
       - name: Respaldo del origen (pg_dump)
         run: |
@@ -55,18 +58,18 @@ jobs:
 
       - name: Restaurar en el destino (pg_restore)
         run: |
-          docker run --rm -e URL="$DESTINO" -v "$RUNNER_TEMP:/r" "$CLIENTE" \
+          docker run --rm -e URL="$DESTINO" -v "$RUNNER_TEMP:/r" "$CLIENTE_DESTINO" \
             sh -c 'pg_restore --no-owner --no-privileges --exit-on-error -d "$URL" /r/base.dump'
 
       - name: Comparar filas tabla por tabla
         run: |
           CONTEO="SELECT string_agg(format('SELECT %L AS t, count(*) AS n FROM %I', table_name, table_name), ' UNION ALL ' ORDER BY table_name) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'"
-          contar() { docker run --rm -e URL="$1" "$CLIENTE" sh -c 'psql "$URL" -Atq -c "$0" | psql "$URL" -Atq -F " " -f - ' "$CONTEO" | sort; }
-          contar "$ORIGEN" > origen.txt
-          contar "$DESTINO" > destino.txt
+          contar() { docker run --rm -e URL="$1" "$2" sh -c 'psql "$URL" -Atq -c "$0" | psql "$URL" -Atq -F " " -f - ' "$CONTEO" | sort; }
+          contar "$ORIGEN" "$CLIENTE" > origen.txt
+          contar "$DESTINO" "$CLIENTE_DESTINO" > destino.txt
           cat destino.txt
           diff origen.txt destino.txt && echo "Mismas tablas y mismo número de filas en origen y destino."
-          echo "Migraciones de Django en el destino: $(docker run --rm -e URL="$DESTINO" "$CLIENTE" sh -c 'psql "$URL" -Atqc "SELECT count(*) FROM django_migrations"')"
+          echo "Migraciones de Django en el destino: $(docker run --rm -e URL="$DESTINO" "$CLIENTE_DESTINO" sh -c 'psql "$URL" -Atqc "SELECT count(*) FROM django_migrations"')"
 
       - name: Borrar el respaldo del runner
         if: always()
