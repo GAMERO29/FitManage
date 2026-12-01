@@ -1,0 +1,72 @@
+# Copia la base de producción de un servidor PostgreSQL a otro (Render Free → Neon, diciembre de 2026).
+# Se corre a mano desde Actions → «Migrar base» → Run workflow. No despliega nada ni cambia la app:
+# después de que termine en verde, se cambia DATABASE_URL en Render y se vuelve a desplegar.
+#
+# Necesita dos secretos del repositorio, que se borran al terminar la migración:
+#   MIGRACION_ORIGEN_URL   la External Database URL de Render
+#   MIGRACION_DESTINO_URL  la cadena de conexión directa (sin -pooler) de Neon
+# El respaldo vive solo en el runner: no se sube como artefacto porque tiene datos personales.
+name: Migrar base
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmar:
+        description: "Escribe MIGRAR para confirmar que el destino es una base vacía"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: migrar-base
+  cancel-in-progress: false
+
+jobs:
+  migrar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ORIGEN: ${{ secrets.MIGRACION_ORIGEN_URL }}
+      DESTINO: ${{ secrets.MIGRACION_DESTINO_URL }}
+    steps:
+      - name: Revisar confirmación y secretos
+        run: |
+          [ "${{ inputs.confirmar }}" = "MIGRAR" ] || { echo "::error::Escribe MIGRAR para confirmar."; exit 1; }
+          [ -n "$ORIGEN" ] || { echo "::error::Falta el secreto MIGRACION_ORIGEN_URL."; exit 1; }
+          [ -n "$DESTINO" ] || { echo "::error::Falta el secreto MIGRACION_DESTINO_URL."; exit 1; }
+
+      - name: Versiones y destino vacío
+        run: |
+          psql_en() { docker run --rm -e URL="$1" postgres:17 sh -c 'psql "$URL" -Atqc "$0"' "$2"; }
+          V_ORIGEN=$(psql_en "$ORIGEN" "SHOW server_version_num" | cut -c1-2)
+          V_DESTINO=$(psql_en "$DESTINO" "SHOW server_version_num" | cut -c1-2)
+          echo "Origen: PostgreSQL $V_ORIGEN · destino: PostgreSQL $V_DESTINO"
+          [ "$V_DESTINO" -ge "$V_ORIGEN" ] || { echo "::error::El destino ($V_DESTINO) es más viejo que el origen ($V_ORIGEN). Crea el proyecto de Neon con PostgreSQL $V_ORIGEN o superior."; exit 1; }
+          TABLAS=$(psql_en "$DESTINO" "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'")
+          [ "$TABLAS" = "0" ] || { echo "::error::El destino ya tiene $TABLAS tablas. Usa una base vacía."; exit 1; }
+          echo "CLIENTE=postgres:$V_ORIGEN" >> "$GITHUB_ENV"
+
+      - name: Respaldo del origen (pg_dump)
+        run: |
+          docker run --rm -e URL="$ORIGEN" -v "$RUNNER_TEMP:/r" "$CLIENTE" sh -c 'pg_dump -Fc --no-owner --no-privileges -d "$URL" -f /r/base.dump'
+          ls -la "$RUNNER_TEMP/base.dump"
+
+      - name: Restaurar en el destino (pg_restore)
+        run: |
+          docker run --rm -e URL="$DESTINO" -v "$RUNNER_TEMP:/r" "$CLIENTE" \
+            sh -c 'pg_restore --no-owner --no-privileges --exit-on-error -d "$URL" /r/base.dump'
+
+      - name: Comparar filas tabla por tabla
+        run: |
+          CONTEO="SELECT string_agg(format('SELECT %L AS t, count(*) AS n FROM %I', table_name, table_name), ' UNION ALL ' ORDER BY table_name) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'"
+          contar() { docker run --rm -e URL="$1" "$CLIENTE" sh -c 'psql "$URL" -Atq -c "$0" | psql "$URL" -Atq -F " " -f - ' "$CONTEO" | sort; }
+          contar "$ORIGEN" > origen.txt
+          contar "$DESTINO" > destino.txt
+          cat destino.txt
+          diff origen.txt destino.txt && echo "Mismas tablas y mismo número de filas en origen y destino."
+          echo "Migraciones de Django en el destino: $(docker run --rm -e URL="$DESTINO" "$CLIENTE" sh -c 'psql "$URL" -Atqc "SELECT count(*) FROM django_migrations"')"
+
+      - name: Borrar el respaldo del runner
+        if: always()
+        run: rm -f "$RUNNER_TEMP/base.dump"

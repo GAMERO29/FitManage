@@ -1,0 +1,10 @@
+# ADR N.° 23 · La base de producción pasa de Render Free a Neon Free; el servicio web se queda en Render
+
+| Campo | Contenido |
+| --- | --- |
+| Estado | Aceptado (1/12/2026). Reemplaza la parte del ADR N.° 22 que pasaba la base a un plan pago de Render. |
+| Contexto | La base gratuita de Render vence el 2/12/2026 y se borra 14 días después, sin respaldos (ADR N.° 22). El dueño del proyecto prefirió no pagar los US$6 al mes del plan 0.1c-256mb. Hacía falta un PostgreSQL gratuito que no venza. |
+| Alternativas consideradas | **Neon Free:** 1 GB por proyecto, 100 CU-horas al mes, se duerme a los 5 minutos sin uso y despierta con la siguiente consulta, restauración de las últimas 6 horas y 1 copia manual. No vence. **Supabase Free:** sin vencimiento, pero pausa el proyecto tras 7 días de poca actividad y hay que reactivarlo a mano. **Aiven Free:** 1 GB, 20 conexiones como máximo, y puede apagar el servicio si no tiene uso continuo. **Recrear la base gratuita de Render cada 30 días:** caída mensual y trabajo manual. Consultado el 1/12/2026. |
+| Decisión | Neon Free, con la cadena de conexión **directa** (sin `-pooler`), porque Django mantiene conexiones persistentes (ADR N.° 08) y el pooler en modo transacción no las admite bien. La copia se hace con el workflow manual `migrar-base.yml`: `pg_dump` del origen, `pg_restore` en el destino y comparación de filas tabla por tabla. `config/settings.py` respeta `sslmode` y `channel_binding` de la URL. |
+| Consecuencias | A favor: costo cero y sin fecha de vencimiento. El respaldo sigue siendo un `pg_dump` portable. En contra: Neon solo recupera las últimas 6 horas, así que el `pg_dump` semanal del equipo pasa a ser el único respaldo de más largo plazo, y el RPO real es de hasta 7 días. La primera consulta después de 5 minutos sin uso tarda un poco más mientras la base despierta. Si se acaban las 100 CU-horas del mes, la base se suspende hasta el mes siguiente. |
+| Condición para reconsiderar | Si el uso real acerca el consumo a 100 CU-horas al mes, o si el gimnasio necesita un RPO menor que una semana, la base pasa a un plan pago (Neon Launch o Render 0.1c-256mb, según el precio de ese momento). |
