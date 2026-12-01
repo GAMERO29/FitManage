@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from django.core.management.utils import get_random_secret_key
 
@@ -86,8 +86,15 @@ def _base_de_datos(url: str | None) -> dict:
         "CONN_MAX_AGE": int(os.environ.get("DB_CONN_MAX_AGE", "60")),
         "CONN_HEALTH_CHECKS": True,
         # Si la base no contesta, fallar en 10 s con un error claro en lugar de quedar colgado.
-        "OPTIONS": {"connect_timeout": 10},
+        # sslmode y channel_binding vienen en la URL de Neon (?sslmode=require&...): se respetan.
+        "OPTIONS": {"connect_timeout": 10, **_opciones_tls(partes.query)},
     }
+
+
+def _opciones_tls(consulta: str) -> dict:
+    """Solo las opciones de TLS de la URL; el resto de la consulta se ignora."""
+    pedidas = parse_qs(consulta)
+    return {k: pedidas[k][-1] for k in ("sslmode", "channel_binding") if k in pedidas}
 
 
 DATABASES = {"default": _base_de_datos(os.environ.get("DATABASE_URL"))}
