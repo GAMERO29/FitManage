@@ -85,3 +85,18 @@ Que la alerta se apague **no** cierra el incidente. En el simulacro del 6/11/202
 - No borrar ni recrear la base mientras exista la opción de pasarla a un plan pago: se pierden los datos.
 - No reiniciar el servicio web «por si acaso» en el caso B: no cambia nada y se pierde el registro de lo que pasó en los logs del proceso.
 - No pegar la `DATABASE_URL`, los tokens ni las claves en un chat o en un ticket.
+
+## Restaurar desde el respaldo semanal (Neon, ADR N.° 23)
+
+El workflow **Respaldo semanal** corre cada domingo a las 3:23 a. m. (hora de Bogotá). También se puede correr a mano desde *Actions → Respaldo semanal → Run workflow*. Cada corrida saca un `pg_dump`, lo restaura en una base desechable, compara las filas con producción y guarda el respaldo **cifrado** como artefacto `respaldo-fitmanage-AAAA-MM-DD` durante 90 días. Una corrida en verde significa que ese respaldo ya se probó.
+
+1. En *Actions → Respaldo semanal*, abre la corrida de la fecha que quieres recuperar y descarga el artefacto. Es un `.zip` con `fitmanage-AAAA-MM-DD.dump.gpg` adentro.
+2. Descifra el respaldo con la frase de `RESPALDO_CLAVE`. Necesitas GnuPG: en Windows, Gpg4win.
+   `gpg -d -o fitmanage.dump fitmanage-AAAA-MM-DD.dump.gpg`
+3. Crea una base **vacía** de destino. Puede ser una rama nueva en Neon o una base nueva. Nunca restaures encima de la base con datos.
+4. Restaura con un `pg_restore` de la misma versión del servidor de destino, o una más nueva:
+   `pg_restore --no-owner --no-privileges --exit-on-error -d "URL_DE_LA_BASE_VACIA" fitmanage.dump`
+5. Cambia `DATABASE_URL` en Render a la base restaurada, vuelve a desplegar y sigue el Paso 5 de este runbook.
+6. Borra `fitmanage.dump` del equipo cuando termines, porque tiene datos personales sin cifrar.
+
+Para errores de las últimas 6 horas es más rápido usar la restauración de Neon (*Branches → Restore*). El respaldo semanal sirve para todo lo que sea más viejo.
