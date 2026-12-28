@@ -8,7 +8,7 @@
     "test:pact": "node --test test/*.test.js"
   },
   "devDependencies": {
-    "@pact-foundation/pact": "17.1.4"
+    "@pact-foundation/pact": "17.1.6"
   },
   "engines": {
     "node": ">=20"
